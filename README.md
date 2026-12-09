@@ -1,28 +1,89 @@
-# RAG using LangChain
+# RAG using LangChain: Document Ingestion Pipeline
 
-A Retrieval-Augmented Generation (RAG) pipeline built with [LangChain](https://www.langchain.com/). It loads documents from a local `data/` folder, splits them into chunks, and converts those chunks into vector embeddings that can be stored and searched to ground an LLM's answers in your own content.
+A hands-on implementation of the **ingestion layer of a Retrieval-Augmented Generation (RAG) system** built with [LangChain](https://www.langchain.com/). The project covers how raw files become structured `Document` objects, how they are split into retrieval-friendly chunks, and how those chunks are embedded for semantic search.
 
-> **Status:** Work in progress. The ingestion and embedding stages are in place; the retrieval and answer-generation stages are still to be added.
+> **Status:** Work in progress. Load, chunk and embed are implemented; vector storage, retrieval and LLM answer generation are on the roadmap.
 
-## How it works
+## Pipeline
 
 ```
-data/  ──►  Document Loader  ──►  Chunking  ──►  Embeddings  ──►  (Vector store)  ──►  (Retriever + LLM)
-                                                                    planned             planned
+Raw sources ──► Document Loaders ──► Document objects ──► Text Splitters ──► Chunks ──► Embeddings
+(PDF, CSV,        (PyPDFLoader,       page_content +       (Recursive,        (metadata     (vectors for
+ web, dirs)        CSVLoader, ...)     metadata              Token, ...)        preserved)    semantic search)
 ```
 
-1. **Load**: `load_all_documents("data")` reads every supported file in the `data/` directory into LangChain documents.
-2. **Chunk**: `EmbeddingPipeline().chunk_documents(docs)` splits documents into smaller overlapping pieces suited for embedding.
-3. **Embed**: `EmbeddingPipeline().embed_chunks(chunks)` converts each chunk into a vector representation.
-4. **Retrieve & generate** *(planned)*: store the vectors, fetch the most relevant chunks for a query, and pass them to an LLM as context.
+## Core concepts
+
+### 1. The LangChain `Document`
+
+Every piece of content in the pipeline is a `Document` with two parts:
+
+| Field | Type | Purpose |
+|---|---|---|
+| `page_content` | `str` | The text that gets embedded and searched |
+| `metadata` | `dict` | Filtering, tracking and context (JSON-serializable) |
+
+```python
+from langchain.schema import Document
+
+doc = Document(
+    page_content="RAG is a technique...",
+    metadata={"source": "chapter1.pdf", "page": 5, "timestamp": "2024-01-15"},
+)
+```
+
+Typical metadata fields: `source`, `page` / `chunk_id`, `timestamp`, `author`, `category`, `language`. Custom fields (for example `department`, `version`, `keywords`) can be added per use case.
+
+**Best practices followed:** keep content focused and coherent, strip unnecessary formatting before storage, and respect chunk size limits (typically 500 to 2000 tokens).
+
+### 2. Document loaders
+
+Loaders convert different sources into `Document` objects.
+
+| Loader | Source |
+|---|---|
+| `PyPDFLoader` | PDF files |
+| `CSVLoader` | CSV files |
+| `WebBaseLoader` | Web pages |
+| `DirectoryLoader` | Whole folders of files |
+
+LangChain also provides loaders for JSON, plain text, Notion, Google Drive, Slack, S3, YouTube, Wikipedia, arXiv, Confluence and more.
+
+```python
+from langchain.document_loaders import PyPDFLoader
+
+documents = PyPDFLoader("file.pdf").load()
+```
+
+### 3. Text splitters (document transformers)
+
+Splitters break long documents into chunks; each chunk is a new `Document` that **keeps the parent's metadata**.
+
+| Splitter | Splits by |
+|---|---|
+| `CharacterTextSplitter` | Fixed character count with overlap |
+| `RecursiveCharacterTextSplitter` | Hierarchy of separators (`\n\n`, `\n`, space) |
+| `TokenTextSplitter` | Model token count |
+| `SemanticChunker` | Meaning, using embedding similarity breakpoints |
+
+```python
+from langchain.text_splitter import RecursiveCharacterTextSplitter
+
+splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
+chunks = splitter.split_documents(documents)
+```
+
+### 4. Embeddings
+
+Each chunk is converted into a vector so that semantically similar text can be found by similarity search. See `app.py` for the end-to-end run.
 
 ## Project structure
 
 ```
 rag_using_langchain/
-├── app.py             # Entry point: runs load -> chunk -> embed
-├── src/               # Core modules (data loading, embedding pipeline)
-├── notebook/          # Jupyter notebooks for experiments
+├── app.py             # Entry point: load -> chunk -> embed
+├── src/               # Data loading and embedding pipeline modules
+├── notebook/          # Notebooks exploring Documents, loaders and splitters
 ├── pyproject.toml     # Project metadata and dependencies
 ├── requirements.txt   # pip-compatible dependency list
 ├── uv.lock            # Locked dependencies for uv
@@ -31,75 +92,39 @@ rag_using_langchain/
 
 ## Getting started
 
-### Prerequisites
-
-- Python (version pinned in `.python-version`)
-- [uv](https://docs.astral.sh/uv/) (recommended) or `pip`
-
-### Installation
-
 ```bash
 git clone https://github.com/ybzwork/rag_using_langchain.git
 cd rag_using_langchain
-```
 
-**Using uv (recommended):**
-
-```bash
+# Recommended
 uv sync
-```
 
-**Using pip:**
-
-```bash
+# Or with pip
 python -m venv .venv
-source .venv/bin/activate      # Windows: .venv\Scripts\activate
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### Add your documents
-
-Create a `data/` folder in the project root and place your source files (PDFs, text files, etc.) inside it.
-
-```bash
-mkdir data
-```
-
-### Run
+Create a `data/` folder in the project root, add your source files, then run:
 
 ```bash
 python app.py
 ```
 
-This loads your documents, chunks them, generates embeddings, and prints the resulting vectors.
-
-## Configuration
-
-If your embedding or LLM provider needs an API key, create a `.env` file in the project root (keep it out of version control):
-
-```
-# Example, replace with the keys your chosen provider requires
-API_KEY=your_key_here
-```
+If your embedding or LLM provider needs an API key, put it in a `.env` file (never commit it).
 
 ## Roadmap
 
-- [ ] Persist embeddings in a vector store (e.g. FAISS or Chroma)
+- [ ] Persist embeddings in a vector store (FAISS or Chroma)
 - [ ] Add a retriever for semantic search over chunks
 - [ ] Connect an LLM to generate answers from retrieved context
-- [ ] Add a simple CLI or web interface for asking questions
-- [ ] Add tests and example documents
+- [ ] Add a CLI or web interface for asking questions
+- [ ] Evaluate chunk size and overlap choices on sample documents
 
 ## Tech stack
 
-- Python
-- LangChain
-- uv for dependency management
+Python, LangChain, uv
 
 ## Author
 
 **Yash Rajkumar Badwaik**, [@ybzwork](https://github.com/ybzwork)
-
-## License
-
-No license specified yet. Consider adding one (for example MIT) before sharing publicly.
